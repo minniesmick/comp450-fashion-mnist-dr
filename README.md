@@ -12,6 +12,7 @@ AI205 / COMP450 Artificial Intelligence term project, Fall 2026-27.
 - [Iteration 2: literature review and EDA (done)](#iteration-2-literature-review-and-eda-done)
 - [Iteration 3: PCA before classification](#iteration-3-pca-before-classification)
 - [Iteration 3 results](#iteration-3-results)
+- [Iteration 3: training on all 60,000 images](#iteration-3-training-on-all-60000-images)
 - [Outputs](#outputs)
 - [Development](#development)
 - [Project structure](#project-structure)
@@ -141,7 +142,7 @@ Main observations:
 - **PCA helps Gaussian NB the most.** With PCA the features are decorrelated, which fits the naive independence assumption better: test accuracy rises from 67.2% (raw pixels) to 76.2% at k = 50. Our raw-pixel GNB is already far above the 51.1% in the literature because `var_smoothing` is tuned (the best value, 0.1, smooths the many near-constant pixels).
 - **PCA does not help the tree models.** Decision Tree and Random Forest are best on raw pixels, and no k comes within 1 percentage point. Axis-aligned splits seem to use individual pixels well, and PCA mixes them.
 - **SVC keeps its accuracy with far fewer features.** At k = 50 the CV accuracy is 0.6 points below the full model, while training is about 9× faster (0.7 s against 6.3 s) and prediction about 8× faster (1.9 s against 16.6 s on 10,000 test images).
-- **Our accuracies are 2–3 points below the literature** for DT, RF and SVC because the models are trained on 10,000 images instead of 60,000 (`--refit-on full` closes part of the gap).
+- **With 10,000 training images our accuracies are 2–3 points below the literature** for DT, RF and SVC. Training on all 60,000 images closes the gap ([next section](#iteration-3-training-on-all-60000-images)).
 - **Shirt is the hardest class** for every classifier (test F1 0.48–0.66), confused mostly with T-shirt/top, Pullover and Coat, as the EDA predicted.
 
 ![Training and prediction time against k](docs/img/time_vs_k.png)
@@ -149,6 +150,40 @@ Main observations:
 ![Confusion matrices of the best models](docs/img/confusion_best.png)
 
 ![Per-class F1 of the best models](docs/img/per_class_f1_best.png)
+
+## Iteration 3: training on all 60,000 images
+
+Same run with `--refit-on full`: the grid search (and so the hyperparameters and the CV accuracies) is the same as above, but each final model is trained on all 60,000 training images before the test evaluation. This is the setting of Xiao et al. (2017). Full run: 26 minutes on the same 4-core CPU. The tables are in `results/full60k/`.
+
+**Test accuracy against k, 10k vs 60k training images:**
+
+| k | Gaussian NB | Decision Tree | Random Forest | SVC |
+|---|---|---|---|---|
+| 10 | 69.7 → 70.1 | 72.3 → 75.9 | 80.1 → 82.5 | 81.5 → 83.3 |
+| 25 | 74.5 → 75.1 | 74.0 → 78.1 | 83.3 → 85.7 | 85.6 → 87.7 |
+| 50 | 76.2 → **76.8** | 73.3 → 78.2 | 83.6 → 86.4 | 86.5 → 89.1 |
+| 100 | 75.7 → 75.9 | 72.8 → 77.8 | 83.7 → 86.5 | 86.8 → 90.0 |
+| 150 | 74.7 → 74.7 | 73.2 → 77.6 | 83.6 → 86.4 | 87.0 → **90.0** |
+| 784 (no PCA) | 67.2 → 67.2 | 77.0 → **80.1** | 85.1 → **87.8** | 87.0 → 90.0 |
+
+**Best models trained on 60,000 images against the literature:**
+
+| Classifier | Best k | Test accuracy (10k → 60k) | Macro F1 | Xiao et al. (2017) | Difference |
+|---|---|---|---|---|---|
+| Gaussian NB | 50 | 76.2% → 76.8% | 0.769 | 51.1% | +25.7 pp |
+| Decision Tree | 784 | 77.0% → 80.1% | 0.801 | 79.8% | +0.3 pp |
+| Random Forest | 784 | 85.1% → 87.8% | 0.876 | 87.3% | +0.5 pp |
+| SVC | 150 | 87.0% → 90.0% | 0.900 | 89.7% | +0.3 pp |
+
+- **With all 60,000 images every model matches or slightly beats the literature.** The 2–3 point gap above came from the smaller training set, not from the pipeline.
+- **The PCA findings do not change.** PCA still helps Gaussian NB most (67.2% → 76.8%), the tree models are still best on raw pixels, and SVC is still flat from k = 100 on (90.0% at k = 100, 150 and 784).
+- **The time savings for SVC grow with the data.** At k = 50 SVC reaches 89.1% (0.9 points below no PCA) and trains 7× faster (29 s against 207 s) and predicts 15× faster (10 s against 146 s on 10,000 test images).
+- **Gaussian NB gains almost nothing from more data** (+0.6 points), while the tree models and SVC gain about 3 points.
+- **Shirt stays the hardest class** (test F1 0.48–0.73).
+
+![Accuracy against k, models trained on 60,000 images](docs/img/accuracy_vs_k_60k.png)
+
+![Training and prediction time against k, models trained on 60,000 images](docs/img/time_vs_k_60k.png)
 
 **2D projections** (5,000 training images):
 
@@ -175,6 +210,7 @@ The nonlinear methods separate the classes somewhat better than PCA in two dimen
 | `embeddings.csv` | silhouette and k-NN accuracy of the 2D projections |
 | `cv_results_<clf>.csv` | raw `GridSearchCV.cv_results_` for each classifier |
 | `run_info.json` | settings, library versions and run time |
+| `full60k/` | the same tables for the run with `--refit-on full` (no 2D projections, which do not depend on the training size) |
 
 `fig/` (not tracked): `accuracy_vs_k.png`, `time_vs_k.png`, `confusion_best.png`, `per_class_f1_best.png`, `embeddings_2d.png`.
 
@@ -220,7 +256,7 @@ requirements.txt
 - [x] Iteration 2: literature review and EDA
 - [x] Iteration 3: PCA + classifier pipelines, grid search, timing, test evaluation
 - [x] Iteration 3: 2D PCA, Isomap and LLE projections with silhouette and k-NN scores
-- [ ] Repeat the final refit on all 60,000 training images (`--refit-on full`)
+- [x] Repeat the final refit on all 60,000 training images (`--refit-on full`)
 - [ ] PCA whitening for Gaussian NB (`--whiten-gnb`)
 - [ ] t-SNE / UMAP as extra 2D baselines
 - [ ] Final report: discussion of the accuracy/time trade-off and the per-class errors

@@ -1,0 +1,31 @@
+{
+  "data_dir": null,
+  "quick": false,
+  "classifiers": [
+    "gnb",
+    "dt",
+    "rf",
+    "svc"
+  ],
+  "refit_on": "full",
+  "whiten_gnb": false,
+  "skip_embeddings": true,
+  "n_jobs": -1,
+  "seed": 42,
+  "out": "results/full60k",
+  "fig": "fig/full60k",
+  "train_per_class": 1000,
+  "k_grid": [
+    10,
+    25,
+    50,
+    100,
+    150
+  ],
+  "folds": 5,
+  "embed_per_class": 500,
+  "data_source": "local IDX files",
+  "python": "3.13.18",
+  "sklearn": "1.10.0",
+  "total_seconds": 1577.2
+}
