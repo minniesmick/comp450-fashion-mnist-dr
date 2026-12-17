@@ -23,6 +23,7 @@ def test_plots_write_files(tmp_path):
     plotting.plot_per_class_f1({"gnb": [0.1, 0.5, 0.9]}, ["a", "b", "c"], tmp_path / "f1.png")
     rng = np.random.default_rng(0)
     plotting.plot_embeddings(
-        {"pca": rng.normal(size=(30, 2))}, np.arange(30) % 3, ["a", "b", "c"], tmp_path / "emb.png"
+        {m: rng.normal(size=(30, 2)) for m in ["pca", "isomap", "lle", "tsne"]},
+        np.arange(30) % 3, ["a", "b", "c"], tmp_path / "emb.png"
     )
     assert len(list(tmp_path.glob("*.png"))) == 5

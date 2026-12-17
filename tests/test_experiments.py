@@ -11,6 +11,7 @@ from fmnist_dr.experiments import (
     run_grid_search,
     score_embedding,
     tradeoff_k,
+    tsne_perplexity,
 )
 from fmnist_dr.pipelines import make_pipeline
 
@@ -33,6 +34,16 @@ def test_accuracy_vs_k_params_are_plain_python(gnb_search, toy_data):
     curve = accuracy_vs_k(gnb_search, n_features=toy_data[0].shape[1])
     smoothing = curve["params"].iloc[0]["clf__var_smoothing"]
     assert type(smoothing) is float
+
+
+def test_accuracy_vs_k_split_by_whiten(toy_data):
+    X, y = toy_data
+    cv = StratifiedKFold(3, shuffle=True, random_state=0)
+    search = run_grid_search("gnb", X, y, k_grid=[2, 5], cv=cv, n_jobs=1, seed=0, whiten=True)
+    curve = accuracy_vs_k(search, n_features=X.shape[1], split_by="pca__whiten")
+    assert list(zip(curve["k"], curve["pca__whiten"])) == [
+        (2, False), (2, True), (5, False), (5, True), (40, False)
+    ]
 
 
 def _curve(rows):
@@ -69,7 +80,7 @@ def test_evaluate_keys_and_shapes():
     assert np.array(metrics["confusion"]).shape == (3, 3)
 
 
-@pytest.mark.parametrize("method", ["pca", "isomap", "lle"])
+@pytest.mark.parametrize("method", ["pca", "isomap", "lle", "tsne"])
 def test_embed_2d_shape(method, toy_data):
     X, _ = toy_data
     Z = embed_2d(method, X[:200], n_neighbors=15, seed=0)
@@ -77,9 +88,26 @@ def test_embed_2d_shape(method, toy_data):
     assert np.isfinite(Z).all()
 
 
+@pytest.mark.slow
+def test_embed_2d_umap_shape(toy_data):
+    pytest.importorskip("umap")
+    Z = embed_2d("umap", toy_data[0][:200], n_neighbors=15, seed=0)
+    assert Z.shape == (200, 2)
+
+
+def test_tsne_perplexity_is_capped_for_small_inputs(toy_data):
+    Z = embed_2d("tsne", toy_data[0][:40], n_neighbors=50, seed=0)
+    assert Z.shape == (40, 2)
+
+
+@pytest.mark.parametrize("n_samples, expected", [(5000, 50.0), (40, 39.0)])
+def test_tsne_perplexity(n_samples, expected):
+    assert tsne_perplexity(50, n_samples) == expected
+
+
 def test_embed_2d_unknown_method_raises(toy_data):
     with pytest.raises(KeyError):
-        embed_2d("umap", toy_data[0], n_neighbors=10, seed=0)
+        embed_2d("lda", toy_data[0], n_neighbors=10, seed=0)
 
 
 def test_score_embedding_ranges(toy_data):

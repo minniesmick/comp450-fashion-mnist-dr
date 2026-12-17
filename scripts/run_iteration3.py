@@ -4,6 +4,12 @@ Usage (from the repository root):
     python scripts/run_iteration3.py                  # full run, data from OpenML
     python scripts/run_iteration3.py --data-dir data/fashion   # official .gz files
     python scripts/run_iteration3.py --quick          # small smoke run (about a minute)
+    python scripts/run_iteration3.py --refit-on full  # final models trained on all 60k images
+    python scripts/run_iteration3.py --only-embeddings --embed-methods tsne umap
+                                                      # (re)run some 2D projections only
+
+The 2D methods are PCA, Isomap, LLE, t-SNE and UMAP (UMAP needs umap-learn).
+Results of 2D methods run separately are merged into embeddings.csv.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from fmnist_dr import config as C  # noqa: E402
 from fmnist_dr import plotting  # noqa: E402
 from fmnist_dr.data import load_fashion_mnist, stratified_subset  # noqa: E402
 from fmnist_dr.experiments import (  # noqa: E402
+    EMBEDDING_METHODS,
     accuracy_vs_k,
     embed_2d,
     evaluate,
@@ -35,6 +42,8 @@ from fmnist_dr.experiments import (  # noqa: E402
     run_grid_search,
     score_embedding,
     tradeoff_k,
+    tsne_perplexity,
+    umap_available,
 )
 from fmnist_dr.pipelines import CLASSIFIER_NAMES, make_pipeline  # noqa: E402
 
@@ -49,12 +58,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--refit-on", choices=["subset", "full"], default="subset",
                    help="train final models on the 10k tuning subset (default) or all 60k images")
     p.add_argument("--whiten-gnb", action="store_true", help="also try PCA whitening for Gaussian NB")
-    p.add_argument("--skip-embeddings", action="store_true")
+    emb = p.add_mutually_exclusive_group()
+    emb.add_argument("--skip-embeddings", action="store_true", help="skip the 2D projections")
+    emb.add_argument("--only-embeddings", action="store_true",
+                     help="run only the 2D projections (keeps existing classifier results)")
+    p.add_argument("--embed-methods", nargs="+", choices=EMBEDDING_METHODS,
+                   help="2D methods (default: all; UMAP only if umap-learn is installed)")
     p.add_argument("--n-jobs", type=int, default=-1, help="parallel CV fits (models themselves use 1 core)")
     p.add_argument("--seed", type=int, default=C.SEED)
     p.add_argument("--out", type=Path, help="results folder (default results/ or results/quick/)")
     p.add_argument("--fig", type=Path, help="figure folder (default fig/ or fig/quick/)")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.embed_methods and "umap" in args.embed_methods and not umap_available():
+        p.error("UMAP needs umap-learn: python -m pip install umap-learn")
+    return args
 
 
 def settings(args: argparse.Namespace) -> dict:
@@ -140,18 +157,43 @@ def literature_table(best_models: dict) -> pd.DataFrame:
 def run_embeddings(args, s, X_train, y_train, out: Path, fig: Path) -> pd.DataFrame:
     X_emb, y_emb = stratified_subset(X_train, y_train, s["embed_per_class"], seed=args.seed + 1)
     embeddings, scores, rows = {}, {}, []
-    for method in ("pca", "isomap", "lle"):
+    methods = args.embed_methods or [m for m in EMBEDDING_METHODS
+                                     if m != "umap" or umap_available()]
+    if args.embed_methods is None and "umap" not in methods:
+        log.warning("umap-learn is not available, skipping UMAP (python -m pip install umap-learn)")
+    for method in methods:
         t0 = time.perf_counter()
         Z = embed_2d(method, X_emb, n_neighbors=C.EMBED_NEIGHBORS, seed=args.seed)
         elapsed = time.perf_counter() - t0
         embeddings[method], scores[method] = Z, score_embedding(Z, y_emb, seed=args.seed)
-        rows.append({"method": method, **scores[method], "time": elapsed})
+        setting = (f"perplexity={tsne_perplexity(C.EMBED_NEIGHBORS, len(X_emb)):g}" if method == "tsne"
+                   else "" if method == "pca" else f"n_neighbors={C.EMBED_NEIGHBORS}")
+        rows.append({"method": method, **scores[method], "time": elapsed,
+                     "n_samples": len(X_emb), "setting": setting})
         log.info("%s 2D: silhouette=%.3f knn=%.3f (%.1f s)", method,
                  scores[method]["silhouette"], scores[method]["knn_accuracy"], elapsed)
         np.save(out / "cache" / f"embedding_{method}.npy", Z)
-    plotting.plot_embeddings(embeddings, y_emb, C.CLASS_NAMES, fig / "embeddings_2d.png", scores)
+
+    # Keep rows (and cached projections) of methods that were not rerun this time,
+    # as long as they were computed on the same number of samples.
     table = pd.DataFrame(rows)
-    table.to_csv(out / "embeddings.csv", index=False)
+    old_path = out / "embeddings.csv"
+    if old_path.exists():
+        old = pd.read_csv(old_path)
+        keep = old[~old["method"].isin(methods)]
+        if "n_samples" in keep:
+            keep = keep[keep["n_samples"] == len(X_emb)]
+        for row in keep.itertuples():
+            cached = out / "cache" / f"embedding_{row.method}.npy"
+            if cached.exists():
+                embeddings[row.method] = np.load(cached)
+                scores[row.method] = {"silhouette": row.silhouette, "knn_accuracy": row.knn_accuracy}
+                table = pd.concat([table, keep[keep["method"] == row.method]], ignore_index=True)
+    order = {m: i for i, m in enumerate(EMBEDDING_METHODS)}
+    table = table.sort_values("method", key=lambda c: c.map(order), ignore_index=True)
+    embeddings = {m: embeddings[m] for m in table["method"]}
+    plotting.plot_embeddings(embeddings, y_emb, C.CLASS_NAMES, fig / "embeddings_2d.png", scores)
+    table.to_csv(old_path, index=False)
     return table
 
 
@@ -178,6 +220,11 @@ def main(argv: list[str] | None = None) -> None:
     X_fit, y_fit = (X_train, y_train) if args.refit_on == "full" else (X_tune, y_tune)
     log.info("tuning subset %s, final training set %s, test %s", X_tune.shape, X_fit.shape, X_test.shape)
 
+    if args.only_embeddings:
+        run_embeddings(args, s, X_train, y_train, out, fig)
+        _write_run_info(args, s, out, fig, start, "embeddings_run_info.json")
+        return
+
     curve, best_models = run_classifiers(args, s, X_tune, y_tune, X_fit, y_fit, X_test, y_test, out)
     curve.drop(columns=["params"]).assign(params=curve["params"].astype(str)).to_csv(
         out / "accuracy_vs_k.csv", index=False)
@@ -195,13 +242,27 @@ def main(argv: list[str] | None = None) -> None:
     if not args.skip_embeddings:
         run_embeddings(args, s, X_train, y_train, out, fig)
 
+    _write_run_info(args, s, out, fig, start, "run_info.json")
+
+
+def _write_run_info(args, s: dict, out: Path, fig: Path, start: float, name: str) -> None:
+    """Record settings and library versions next to the results."""
     run_info = {**vars(args), **s, "data_dir": None,
                 "data_source": "local IDX files" if args.data_dir else "OpenML",
                 "out": _rel(out), "fig": _rel(fig),
                 "python": platform.python_version(), "sklearn": sklearn.__version__,
+                "umap": _umap_version(),
                 "total_seconds": round(time.perf_counter() - start, 1)}
-    (out / "run_info.json").write_text(json.dumps(run_info, indent=2, default=str))
+    (out / name).write_text(json.dumps(run_info, indent=2, default=str))
     log.info("done in %.1f s; results in %s, figures in %s", run_info["total_seconds"], _rel(out), _rel(fig))
+
+
+def _umap_version() -> str | None:
+    if not umap_available():
+        return None
+    import umap
+
+    return getattr(umap, "__version__", "unknown")
 
 
 if __name__ == "__main__":

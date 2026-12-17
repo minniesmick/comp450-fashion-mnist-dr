@@ -14,6 +14,9 @@ import pandas as pd  # noqa: E402
 from fmnist_dr.config import CLASSIFIER_LABELS  # noqa: E402
 
 
+_METHOD_LABELS = {"pca": "PCA", "isomap": "Isomap", "lle": "LLE", "tsne": "t-SNE", "umap": "UMAP"}
+
+
 def _label(name: str) -> str:
     return CLASSIFIER_LABELS.get(name, name)
 
@@ -113,18 +116,23 @@ def plot_embeddings(
 ) -> None:
     """Scatter of each 2D projection, coloured by class."""
     n = len(embeddings)
-    fig, axes = plt.subplots(1, n, figsize=(5 * n, 4.6), squeeze=False)
+    ncols = min(n, 3)
+    nrows = -(-n // ncols)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(5 * ncols, 4.6 * nrows), squeeze=False)
     cmap = plt.get_cmap("tab10")
-    for ax, (method, Z) in zip(axes[0], embeddings.items()):
+    flat = axes.ravel()
+    for ax in flat[n:]:
+        ax.set_visible(False)
+    for ax, (method, Z) in zip(flat, embeddings.items()):
         for c, cname in enumerate(class_names):
             m = y == c
             ax.scatter(Z[m, 0], Z[m, 1], s=3, alpha=0.6, color=cmap(c), label=cname)
-        title = method.upper() if method != "isomap" else "Isomap"
+        title = _METHOD_LABELS.get(method, method)
         if scores and method in scores:
             s = scores[method]
             title += f"\nsilhouette {s['silhouette']:.3f}, k-NN acc {s['knn_accuracy']:.3f}"
         ax.set_title(title, fontsize=9)
         ax.set_xticks([])
         ax.set_yticks([])
-    axes[0][-1].legend(markerscale=4, fontsize=7, loc="center left", bbox_to_anchor=(1, 0.5))
+    flat[ncols - 1].legend(markerscale=4, fontsize=7, loc="center left", bbox_to_anchor=(1, 0.5))
     _save(fig, path)

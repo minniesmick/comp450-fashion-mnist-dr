@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.decomposition import PCA
-from sklearn.manifold import Isomap, LocallyLinearEmbedding
+from sklearn.manifold import TSNE, Isomap, LocallyLinearEmbedding
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, silhouette_score
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
 from sklearn.neighbors import KNeighborsClassifier
@@ -42,27 +42,39 @@ def run_grid_search(
     return search.fit(X, y)
 
 
-def accuracy_vs_k(search: GridSearchCV, n_features: int) -> pd.DataFrame:
+def accuracy_vs_k(
+    search: GridSearchCV, n_features: int, split_by: str | None = None
+) -> pd.DataFrame:
     """Best CV accuracy for each k (over the classifier's own hyperparameters).
 
     The full-feature row has ``k == n_features`` and ``is_full == True``.
+    ``split_by`` names one more parameter (e.g. ``"pca__whiten"``) to keep apart
+    instead of maximising over it; it becomes a column, missing values become False.
     """
     res = pd.DataFrame(search.cv_results_)
     is_full = res["param_pca"].astype(str).eq("passthrough") if "param_pca" in res else False
     k = res.get("param_pca__n_components", pd.Series(np.nan, index=res.index))
     res["k"] = np.where(is_full, n_features, pd.to_numeric(k, errors="coerce")).astype(int)
     res["is_full"] = is_full
-    best = res.loc[res.groupby("k")["mean_test_score"].idxmax()]
+    keys = ["k"]
+    if split_by is not None:
+        col = f"param_{split_by}"
+        values = res[col] if col in res else pd.Series(False, index=res.index)
+        res[split_by] = values.where(values.notna(), False).astype(bool)
+        keys.append(split_by)
+    best = res.loc[res.groupby(keys)["mean_test_score"].idxmax()]
+    extra = {split_by: best[split_by].to_numpy()} if split_by is not None else {}
     return pd.DataFrame(
         {
             "k": best["k"].to_numpy(),
+            **extra,
             "cv_mean": best["mean_test_score"].to_numpy(),
             "cv_std": best["std_test_score"].to_numpy(),
             "mean_fit_time_cv": best["mean_fit_time"].to_numpy(),
             "is_full": best["is_full"].to_numpy(dtype=bool),
             "params": [_plain(p) for p in best["params"]],
         }
-    ).sort_values("k", ignore_index=True)
+    ).sort_values(keys, ignore_index=True)
 
 
 def _plain(params: dict) -> dict:
@@ -112,16 +124,48 @@ def evaluate(y_true: np.ndarray, y_pred: np.ndarray, labels: list[int]) -> dict:
     }
 
 
+EMBEDDING_METHODS = ("pca", "isomap", "lle", "tsne", "umap")
+
+
+def umap_available() -> bool:
+    """True when the optional ``umap-learn`` package can be imported."""
+    try:
+        import umap  # noqa: F401
+    except Exception:  # noqa: BLE001 - a broken install (e.g. numba clash) is also "not available"
+        return False
+    return True
+
+
+def _umap(n_neighbors: int, seed: int):
+    try:
+        from umap import UMAP
+    except ImportError as e:
+        raise ImportError("UMAP needs the optional package: python -m pip install umap-learn") from e
+    return UMAP(n_components=2, n_neighbors=n_neighbors, random_state=seed)
+
+
+def tsne_perplexity(n_neighbors: int, n_samples: int) -> float:
+    """t-SNE perplexity: ``n_neighbors``, lowered below ``n_samples`` when the input is tiny."""
+    return float(min(n_neighbors, n_samples - 1))
+
+
 def embed_2d(method: str, X: np.ndarray, n_neighbors: int, seed: int) -> np.ndarray:
-    """2D projection with PCA, Isomap or standard LLE."""
+    """2D projection with PCA, Isomap, standard LLE, t-SNE or UMAP.
+
+    ``n_neighbors`` sets the neighbourhood size of Isomap, LLE and UMAP and the
+    perplexity of t-SNE (see ``tsne_perplexity``).
+    """
+    perplexity = tsne_perplexity(n_neighbors, len(X))
     factories = {
         "pca": lambda: PCA(n_components=2, random_state=seed),
         "isomap": lambda: Isomap(n_components=2, n_neighbors=n_neighbors),
         "lle": lambda: LocallyLinearEmbedding(
             n_components=2, n_neighbors=n_neighbors, random_state=seed
         ),
+        "tsne": lambda: TSNE(n_components=2, perplexity=perplexity, init="pca", random_state=seed),
+        "umap": lambda: _umap(n_neighbors, seed),
     }
-    return factories[method]().fit_transform(X)
+    return np.asarray(factories[method]().fit_transform(X))
 
 
 def score_embedding(Z: np.ndarray, y: np.ndarray, seed: int, n_neighbors: int = 5) -> dict:
