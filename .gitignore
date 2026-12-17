@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Generated outputs
+fig/
+figures/
+results/cache/
+
+# Data caches (fetch_openml and local copies)
+scikit_learn_data/
+data/
+*.npz
+*.npy
+*.joblib
+*.pkl
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
