@@ -28,3 +28,6 @@ data/
 Thumbs.db
 .vscode/
 .idea/
+
+# Iteration 3: quick smoke-run outputs and per-point embedding caches
+results/quick/
