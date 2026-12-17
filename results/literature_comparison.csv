@@ -1,0 +1,5 @@
+classifier,this_study_test_accuracy,best_k,xiao_2017_test_accuracy,difference_pp
+gnb,0.762,50,0.511,25.1
+dt,0.7698,784,0.798,-2.8200000000000003
+rf,0.8508,784,0.873,-2.2199999999999998
+svc,0.8698,150,0.897,-2.72
