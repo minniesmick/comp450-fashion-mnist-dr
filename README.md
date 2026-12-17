@@ -27,7 +27,7 @@ How does Principal Component Analysis (PCA) affect the accuracy and training tim
 - Random Forest
 - Support Vector Classification (SVC)
 
-Supporting question: do the nonlinear methods Isomap and LLE separate the clothing classes better than PCA in two dimensions?
+Supporting question: do the nonlinear methods Isomap and LLE separate the clothing classes better than PCA in two dimensions? (t-SNE and UMAP are added as reference points.)
 
 ## Dataset
 
@@ -69,10 +69,14 @@ Useful options:
 | `--data-dir PATH` | read the official `.gz` files from `PATH` instead of OpenML |
 | `--quick` | smoke test: 200 images/class, k = 10 and 50, 3 folds |
 | `--refit-on full` | train the final models on all 60,000 training images instead of the 10,000-image subset (slower, closer to the literature setting) |
-| `--whiten-gnb` | also tune PCA whitening for Gaussian NB |
+| `--whiten-gnb` | also tune PCA whitening for Gaussian NB (for the per-k comparison use `scripts/compare_gnb_whitening.py`) |
 | `--classifiers gnb svc` | run only some classifiers |
-| `--skip-embeddings` | skip the 2D PCA / Isomap / LLE part |
+| `--skip-embeddings` | skip the 2D projections |
+| `--only-embeddings` | run only the 2D projections; methods not rerun keep their earlier rows in `embeddings.csv` |
+| `--embed-methods pca tsne ...` | choose 2D methods from `pca isomap lle tsne umap` (default: all, UMAP only if installed) |
 | `--n-jobs N` | parallel cross-validation fits (default: all cores) |
+
+UMAP is optional: `python -m pip install umap-learn`. Without it the run skips UMAP with a warning. Its first run in a new environment takes about a minute longer while numba compiles.
 
 The Iteration 2 notebook still runs on its own:
 
@@ -108,7 +112,7 @@ The design follows the plan in the Iteration 2 report (`docs/plans/2026-12-17-it
 - **Timing.** PCA fit plus classifier training and test-set prediction are timed separately for every refit, outside the grid search. All models use one CPU core so the times are comparable.
 - **Best model per classifier.** The k with the highest CV accuracy (never the test score). For it the script saves test accuracy, macro F1, per-class F1 and the confusion matrix.
 - **Trade-off point.** The smallest k whose CV accuracy is within 1 percentage point of the full-feature CV accuracy (or none, if no k gets that close).
-- **2D projections.** PCA, Isomap and LLE (`n_neighbors=50`) on a stratified 5,000-image training subset (500 per class), scored with the silhouette score (true classes as clusters) and 5-fold k-NN accuracy (k = 5) in the 2D space.
+- **2D projections.** PCA, Isomap and LLE (`n_neighbors=50`) on a stratified 5,000-image training subset (500 per class), scored with the silhouette score (true classes as clusters) and 5-fold k-NN accuracy (k = 5) in the 2D space. t-SNE (perplexity 50, PCA initialisation) and UMAP (`n_neighbors=50`) run on the same subset as reference points.
 - **Literature.** The best test accuracies are compared with the scikit-learn benchmark of Xiao et al. (2017): SVC 89.7%, RF 87.3%, DT 79.8%, GNB 51.1%.
 
 ## Iteration 3 results
@@ -151,6 +155,34 @@ Main observations:
 
 ![Per-class F1 of the best models](docs/img/per_class_f1_best.png)
 
+**2D projections** (5,000 training images):
+
+| Method | Silhouette | 5-NN accuracy in 2D | Time |
+|---|---|---|---|
+| PCA | −0.034 | 50.8% | 0.1 s |
+| Isomap | 0.021 | 54.5% | 11.6 s |
+| LLE | 0.027 | 60.2% | 4.4 s |
+| t-SNE | 0.184 | 79.1% | 10.8 s |
+| UMAP | 0.199 | 72.4% | 11.8 s |
+
+- **Isomap and LLE separate the classes somewhat better than PCA**, LLE most of all, but their silhouette scores stay near zero.
+- **t-SNE and UMAP separate them far better.** t-SNE gives the best k-NN accuracy (79.1%), UMAP the best silhouette (0.199). Both put Trouser, Bag and the footwear classes into their own clusters, while Shirt, T-shirt/top, Pullover and Coat still overlap.
+- t-SNE and UMAP are only for visualisation here: they have no `transform` for new images, so they cannot replace PCA in front of a classifier.
+
+![2D projections](docs/img/embeddings_2d.png)
+
+**PCA whitening for Gaussian NB** (`scripts/compare_gnb_whitening.py`, same subset, folds and grid; test accuracy after refit on 10,000 images):
+
+| k | No whitening | Whitening |
+|---|---|---|
+| 10 | 69.72% | 69.72% |
+| 25 | 74.50% | 74.48% |
+| 50 | 76.20% | 76.14% |
+| 100 | 75.74% | 75.76% |
+| 150 | 74.68% | 74.67% |
+
+Whitening makes no real difference (at most 0.06 points), as expected: Gaussian NB fits a separate variance for each feature, so rescaling the features one by one, which is what whitening does, leaves its decisions unchanged. The tiny differences come only from `var_smoothing`, which is relative to the largest feature variance and so acts on a different scale after whitening.
+
 ## Iteration 3: training on all 60,000 images
 
 Same run with `--refit-on full`: the grid search (and so the hyperparameters and the CV accuracies) is the same as above, but each final model is trained on all 60,000 training images before the test evaluation. This is the setting of Xiao et al. (2017). Full run: 26 minutes on the same 4-core CPU. The tables are in `results/full60k/`.
@@ -185,18 +217,6 @@ Same run with `--refit-on full`: the grid search (and so the hyperparameters and
 
 ![Training and prediction time against k, models trained on 60,000 images](docs/img/time_vs_k_60k.png)
 
-**2D projections** (5,000 training images):
-
-| Method | Silhouette | 5-NN accuracy in 2D | Time |
-|---|---|---|---|
-| PCA | −0.034 | 50.8% | 0.2 s |
-| Isomap | 0.021 | 54.5% | 10.8 s |
-| LLE | 0.027 | 60.2% | 3.8 s |
-
-The nonlinear methods separate the classes somewhat better than PCA in two dimensions, LLE most of all, but all three silhouette scores are near zero: two dimensions are not enough to separate the ten classes.
-
-![2D projections](docs/img/embeddings_2d.png)
-
 ## Outputs
 
 `results/` (tracked):
@@ -207,7 +227,9 @@ The nonlinear methods separate the classes somewhat better than PCA in two dimen
 | `best_models.json` | best model per classifier: parameters, test metrics, per-class F1, confusion matrix, trade-off k |
 | `tradeoff.csv` | full-feature vs trade-off k: accuracies, fit times, speed-up |
 | `literature_comparison.csv` | best test accuracy against Xiao et al. (2017) |
-| `embeddings.csv` | silhouette and k-NN accuracy of the 2D projections |
+| `embeddings.csv` | silhouette, k-NN accuracy, time and setting of each 2D projection |
+| `embeddings_run_info.json` | settings and versions of the last `--only-embeddings` run |
+| `gnb_whitening.csv` | Gaussian NB with and without whitening, per k |
 | `cv_results_<clf>.csv` | raw `GridSearchCV.cv_results_` for each classifier |
 | `run_info.json` | settings, library versions and run time |
 | `full60k/` | the same tables for the run with `--refit-on full` (no 2D projections, which do not depend on the training size) |
@@ -223,11 +245,11 @@ python -m pip install pytest
 python -m pytest
 ```
 
-To install the package itself instead of running the script from the repository root: `python -m pip install -e ".[dev]"`.
+To install the package itself instead of running the script from the repository root: `python -m pip install -e ".[dev,umap]"`.
 
 - Every random step uses the seed in `src/fmnist_dr/config.py` (42), so a rerun gives the same subsets and splits. Timings depend on the machine.
 - A new classifier needs an entry in `_classifier` and `CLASSIFIER_GRIDS` in `src/fmnist_dr/pipelines.py` and a label in `config.CLASSIFIER_LABELS`.
-- A new 2D method needs an entry in `embed_2d` in `src/fmnist_dr/experiments.py` and in the method loop of `run_embeddings` in the script.
+- A new 2D method needs an entry in `EMBEDDING_METHODS` and `embed_2d` in `src/fmnist_dr/experiments.py` and a label in `_METHOD_LABELS` in `plotting.py`.
 
 ## Project structure
 
@@ -240,6 +262,7 @@ src/fmnist_dr/
   plotting.py        # Iteration 3 figures
 scripts/
   run_iteration3.py  # runs the whole Iteration 3 experiment
+  compare_gnb_whitening.py  # Gaussian NB with and without PCA whitening
 tests/               # pytest tests on synthetic data
 notebooks/
   COMP450_Iteration2_EDA.ipynb   # Iteration 2: descriptive statistics and figures
@@ -257,8 +280,8 @@ requirements.txt
 - [x] Iteration 3: PCA + classifier pipelines, grid search, timing, test evaluation
 - [x] Iteration 3: 2D PCA, Isomap and LLE projections with silhouette and k-NN scores
 - [x] Repeat the final refit on all 60,000 training images (`--refit-on full`)
-- [ ] PCA whitening for Gaussian NB (`--whiten-gnb`)
-- [ ] t-SNE / UMAP as extra 2D baselines
+- [x] PCA whitening for Gaussian NB (no effect, see results)
+- [x] t-SNE / UMAP as extra 2D baselines
 - [ ] Final report: discussion of the accuracy/time trade-off and the per-class errors
 
 <div align="center">
