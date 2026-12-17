@@ -1,5 +1,5 @@
 numpy
-pandas
+pandas<3  # pandas 3 breaks fetch_openml(parser="auto") in scikit-learn 1.9
 scipy
 scikit-learn
 matplotlib
